@@ -20,6 +20,17 @@
 //! [StructureIdentifier] is implemented for some known sub-specifications.
 //! [Header] is implemented for [String] (i.e. a free-text header field).
 //! [AnySwc] is a [SwcNeuron] with any structure integer and string header.
+//!
+//! Coordinates and radii default to [f64]. To use [f32], specify the final type parameter:
+//!
+//! ```
+//! use swc_neuron::{AnyStructure, SwcNeuron};
+//!
+//! let input = &b"1 1 1.25 0 0 0.5 -1\n"[..];
+//! let neuron = SwcNeuron::<AnyStructure, String, f32>::from_reader(input)?;
+//! assert_eq!(neuron.samples[0].radius, 0.5_f32);
+//! # Ok::<(), swc_neuron::SwcParseError>(())
+//! ```
 
 #![warn(missing_docs)]
 use std::cmp::Reverse;
@@ -45,9 +56,19 @@ pub use crate::header::Header;
 /// but this package uses a signed ID type with the root's parent as `None`.
 pub type SampleId = u64;
 
-/// Float type used for locations and radii.
+/// Default float type used for locations and radii.
 pub type Precision = f64;
-type Radius = Precision;
+
+/// Numeric precision for sample coordinates and radii.
+///
+/// Each field is parsed directly into the requested type.
+pub trait FloatPrecision:
+    Copy + Debug + Display + FromStr<Err = std::num::ParseFloatError>
+{
+}
+
+impl FloatPrecision for f32 {}
+impl FloatPrecision for f64 {}
 
 /// Maximally flexible [SwcNeuron] with any structure specification and a free-text header.
 pub type AnySwc = SwcNeuron<AnyStructure, String>;
@@ -77,24 +98,24 @@ pub enum SampleParseError {
 ///
 /// If the `parent_id` is None, this is a root node.
 #[derive(Debug, Clone, Copy)]
-pub struct SwcSample<S: StructureIdentifier> {
+pub struct SwcSample<S: StructureIdentifier, P: FloatPrecision = Precision> {
     /// ID of the SWC sample
     pub sample_id: SampleId,
     /// SWC structure enum
     pub structure: S,
     /// X location
-    pub x: Precision,
+    pub x: P,
     /// Y location
-    pub y: Precision,
+    pub y: P,
     /// Z location
-    pub z: Precision,
+    pub z: P,
     /// Radius of the neuron at this sample
-    pub radius: Radius,
+    pub radius: P,
     /// ID of the parent sample (None if this is the root)
     pub parent_id: Option<SampleId>,
 }
 
-impl<S: StructureIdentifier> FromStr for SwcSample<S> {
+impl<S: StructureIdentifier, P: FloatPrecision> FromStr for SwcSample<S, P> {
     type Err = SampleParseError;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
@@ -115,19 +136,19 @@ impl<S: StructureIdentifier> FromStr for SwcSample<S> {
         let x = items
             .next()
             .ok_or(SampleParseError::IncorrectNumFields(2))?
-            .parse::<Precision>()?;
+            .parse::<P>()?;
         let y = items
             .next()
             .ok_or(SampleParseError::IncorrectNumFields(3))?
-            .parse::<Precision>()?;
+            .parse::<P>()?;
         let z = items
             .next()
             .ok_or(SampleParseError::IncorrectNumFields(4))?
-            .parse::<Precision>()?;
+            .parse::<P>()?;
         let radius = items
             .next()
             .ok_or(SampleParseError::IncorrectNumFields(5))?
-            .parse::<Radius>()?;
+            .parse::<P>()?;
         let parent_id = match items.next() {
             Some("-1") => None,
             Some(p_str) => Some(p_str.parse()?),
@@ -151,7 +172,7 @@ impl<S: StructureIdentifier> FromStr for SwcSample<S> {
     }
 }
 
-impl<S: StructureIdentifier> Display for SwcSample<S> {
+impl<S: StructureIdentifier, P: FloatPrecision> Display for SwcSample<S, P> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let structure: isize = self.structure.into();
         write!(
@@ -168,7 +189,7 @@ impl<S: StructureIdentifier> Display for SwcSample<S> {
     }
 }
 
-impl<S: StructureIdentifier> SwcSample<S> {
+impl<S: StructureIdentifier, P: FloatPrecision> SwcSample<S, P> {
     /// Create a new [SwcSample] with  different sample and parent IDs.
     ///
     /// The other features are the same.
@@ -187,15 +208,17 @@ impl<S: StructureIdentifier> SwcSample<S> {
 
 /// Struct representing a neuron skeleton as a tree of [SwcSample]s.
 #[derive(Debug, Clone)]
-pub struct SwcNeuron<S: StructureIdentifier, H: Header> {
+pub struct SwcNeuron<S: StructureIdentifier, H: Header, P: FloatPrecision = Precision> {
     /// Samples present in the SWC file.
-    pub samples: Vec<SwcSample<S>>,
+    pub samples: Vec<SwcSample<S, P>>,
     /// Header of the SWC file
     pub header: Option<H>,
 }
 
-impl<S: StructureIdentifier, H: Header> FromIterator<SwcSample<S>> for SwcNeuron<S, H> {
-    fn from_iter<I: IntoIterator<Item = SwcSample<S>>>(iter: I) -> Self {
+impl<S: StructureIdentifier, H: Header, P: FloatPrecision> FromIterator<SwcSample<S, P>>
+    for SwcNeuron<S, H, P>
+{
+    fn from_iter<I: IntoIterator<Item = SwcSample<S, P>>>(iter: I) -> Self {
         SwcNeuron {
             samples: iter.into_iter().collect(),
             header: None,
@@ -244,7 +267,7 @@ pub enum InconsistentNeuronError {
     DuplicateSample(SampleId),
 }
 
-impl<S: StructureIdentifier, H: Header> SwcNeuron<S, H> {
+impl<S: StructureIdentifier, H: Header, P: FloatPrecision> SwcNeuron<S, H, P> {
     /// Number of samples in the neuron.
     pub fn len(&self) -> usize {
         self.samples.len()
@@ -306,7 +329,7 @@ impl<S: StructureIdentifier, H: Header> SwcNeuron<S, H> {
     pub fn sort_topo(self, reindex: bool) -> Result<Self, InconsistentNeuronError> {
         let mut parent_to_children: HashMap<SampleId, Vec<SampleId>> =
             HashMap::with_capacity(self.samples.len());
-        let mut id_to_sample: HashMap<SampleId, SwcSample<S>> =
+        let mut id_to_sample: HashMap<SampleId, SwcSample<S, P>> =
             HashMap::with_capacity(self.samples.len());
         let mut root = None;
 
@@ -443,7 +466,7 @@ impl<S: StructureIdentifier, H: Header> SwcNeuron<S, H> {
     ///
     /// Does not check the neuron for consistency, but does check for valid structures.
     pub fn from_reader<R: BufRead>(reader: R) -> Result<Self, SwcParseError> {
-        SwcLines::<S, R>::new(reader)?.try_into()
+        SwcLines::<S, R, P>::new(reader)?.try_into()
     }
 
     /// Dump this [SwcNeuron] to a [Write]r.
@@ -471,7 +494,7 @@ impl<S: StructureIdentifier, H: Header> SwcNeuron<S, H> {
     pub fn try_map_header<H2: Header, E: Error, F: Fn(&Self) -> Result<Option<H2>, E>>(
         self,
         f: F,
-    ) -> Result<SwcNeuron<S, H2>, E> {
+    ) -> Result<SwcNeuron<S, H2, P>, E> {
         let header = f(&self)?;
         Ok(SwcNeuron {
             header,
@@ -483,7 +506,7 @@ impl<S: StructureIdentifier, H: Header> SwcNeuron<S, H> {
     pub fn try_map_structure<S2: StructureIdentifier, E: Error, F: Fn(&S) -> Result<S2, E>>(
         self,
         f: F,
-    ) -> Result<SwcNeuron<S2, H>, E> {
+    ) -> Result<SwcNeuron<S2, H, P>, E> {
         let samples: Result<Vec<_>, E> = self
             .samples
             .into_iter()
@@ -511,10 +534,12 @@ impl<S: StructureIdentifier, H: Header> SwcNeuron<S, H> {
     }
 }
 
-impl<S: StructureIdentifier, H: Header, R: BufRead> TryFrom<SwcLines<S, R>> for SwcNeuron<S, H> {
+impl<S: StructureIdentifier, H: Header, R: BufRead, P: FloatPrecision> TryFrom<SwcLines<S, R, P>>
+    for SwcNeuron<S, H, P>
+{
     type Error = SwcParseError;
 
-    fn try_from(mut lines: SwcLines<S, R>) -> Result<Self, Self::Error> {
+    fn try_from(mut lines: SwcLines<S, R, P>) -> Result<Self, Self::Error> {
         let header: Option<H> = if let Some(h_res) = lines.header() {
             let h = h_res.map_err(|_e| SwcParseError::HeaderParse(lines.header_string.clone()))?;
             Some(h)
@@ -534,13 +559,13 @@ impl<S: StructureIdentifier, H: Header, R: BufRead> TryFrom<SwcLines<S, R>> for 
 }
 
 /// [Iterator] which eagerly reads the header on construction and then lazily reads the remaining lines.
-pub struct SwcLines<S: StructureIdentifier, R: BufRead> {
-    inner: SwcFileLines<S, R>,
+pub struct SwcLines<S: StructureIdentifier, R: BufRead, P: FloatPrecision = Precision> {
+    inner: SwcFileLines<S, R, P>,
     header_string: String,
-    next_row: Option<<SwcFileLines<S, R> as Iterator>::Item>,
+    next_row: Option<<SwcFileLines<S, R, P> as Iterator>::Item>,
 }
 
-impl<S: StructureIdentifier, R: BufRead> SwcLines<S, R> {
+impl<S: StructureIdentifier, R: BufRead, P: FloatPrecision> SwcLines<S, R, P> {
     /// Create a new [SwcLines] iterator from a reader.
     pub fn new(reader: R) -> Result<Self, io::Error> {
         let mut inner = SwcFileLines::new(reader);
@@ -580,8 +605,8 @@ impl<S: StructureIdentifier, R: BufRead> SwcLines<S, R> {
     }
 }
 
-impl<S: StructureIdentifier, R: BufRead> Iterator for SwcLines<S, R> {
-    type Item = Result<SwcLine<S>, SwcParseError>;
+impl<S: StructureIdentifier, R: BufRead, P: FloatPrecision> Iterator for SwcLines<S, R, P> {
+    type Item = Result<SwcLine<S, P>, SwcParseError>;
 
     fn next(&mut self) -> Option<Self::Item> {
         if let Some(o) = self.next_row.take() {
@@ -592,32 +617,32 @@ impl<S: StructureIdentifier, R: BufRead> Iterator for SwcLines<S, R> {
 }
 
 /// Line in a SWC file, which might be a comment or sample.
-pub enum SwcLine<S: StructureIdentifier> {
+pub enum SwcLine<S: StructureIdentifier, P: FloatPrecision = Precision> {
     /// Comment line, which may be part of the header
     Comment(String),
     /// Sample line
-    Sample(SwcSample<S>),
+    Sample(SwcSample<S, P>),
 }
 
 /// [Iterator] which produces [SwcLine]s from a [Read]er.
-struct SwcFileLines<S: StructureIdentifier, R: BufRead> {
+struct SwcFileLines<S: StructureIdentifier, R: BufRead, P: FloatPrecision> {
     lines: Lines<R>,
     pub is_header: bool,
-    _s: PhantomData<S>,
+    _marker: PhantomData<(S, P)>,
 }
 
-impl<S: StructureIdentifier, R: BufRead> SwcFileLines<S, R> {
+impl<S: StructureIdentifier, R: BufRead, P: FloatPrecision> SwcFileLines<S, R, P> {
     fn new(reader: R) -> Self {
         Self {
             lines: reader.lines(),
             is_header: true,
-            _s: PhantomData,
+            _marker: PhantomData,
         }
     }
 }
 
-impl<S: StructureIdentifier, R: BufRead> Iterator for SwcFileLines<S, R> {
-    type Item = Result<SwcLine<S>, SwcParseError>;
+impl<S: StructureIdentifier, R: BufRead, P: FloatPrecision> Iterator for SwcFileLines<S, R, P> {
+    type Item = Result<SwcLine<S, P>, SwcParseError>;
 
     fn next(&mut self) -> Option<Self::Item> {
         loop {
@@ -652,6 +677,13 @@ impl<S: StructureIdentifier, R: BufRead> Iterator for SwcFileLines<S, R> {
 pub fn parse_swc_lines<R: BufRead, S: StructureIdentifier>(
     reader: R,
 ) -> impl Iterator<Item = Result<SwcLine<S>, SwcParseError>> {
+    parse_swc_lines_with_precision::<R, S, Precision>(reader)
+}
+
+/// Like [parse_swc_lines], with an explicit precision for coordinates and radii.
+pub fn parse_swc_lines_with_precision<R: BufRead, S: StructureIdentifier, P: FloatPrecision>(
+    reader: R,
+) -> impl Iterator<Item = Result<SwcLine<S, P>, SwcParseError>> {
     SwcFileLines::new(reader)
 }
 
@@ -673,7 +705,7 @@ mod tests {
         read_dir(&root).unwrap().filter_map(|er| {
             let e = er.unwrap();
             let p = e.path();
-            if p.is_file() && p.ends_with(".swc") {
+            if p.is_file() && p.extension() == Some(std::ffi::OsStr::new("swc")) {
                 Some(p)
             } else {
                 None
@@ -687,6 +719,21 @@ mod tests {
             AnySwc::from_reader(BufReader::new(f))
                 .unwrap_or_else(|_| panic!("Could not read {:?}", p.as_os_str()))
         })
+    }
+
+    #[test]
+    fn read_samples_in_both_precisions() {
+        let mut files = 0;
+        for path in data_paths() {
+            let data = std::fs::read(path).unwrap();
+            let single = SwcNeuron::<AnyStructure, String, f32>::from_reader(&data[..]).unwrap();
+            let double = AnySwc::from_reader(&data[..]).unwrap();
+            assert_eq!(single.len(), double.len());
+            assert_eq!(single.header, double.header);
+            single.validate(true).unwrap();
+            files += 1;
+        }
+        assert!(files > 0, "no SWC fixtures found");
     }
 
     #[test]
